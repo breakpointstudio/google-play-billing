@@ -17,6 +17,7 @@ use Breakpoint\GooglePlay\Tests\Support\FakeValidator;
 use Breakpoint\GooglePlay\Tests\Support\Fixtures;
 use Breakpoint\GooglePlay\Tests\TestCase;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -289,6 +290,78 @@ class RtdnControllerTest extends TestCase
         $this->postJson(self::ENDPOINT, Fixtures::subscriptionEnvelope(NotificationType::RENEWED->value))
             ->assertStatus(503);
 
+        Event::assertNotDispatched(Events\SubscriptionRenewed::class);
+    }
+
+    public function test_a_410_on_the_refetch_is_acknowledged_without_retrying_or_dispatching(): void
+    {
+        config(['google-play-billing.rtdn.retries' => 3]);
+        $validator = new FakeValidator(null, failureCode: 410);
+        $this->app->instance(GooglePlayManager::class, new FakeGooglePlayManager($validator));
+
+        $this->postJson(self::ENDPOINT, Fixtures::subscriptionEnvelope(NotificationType::RENEWED->value))
+            ->assertStatus(200);
+
+        $this->assertSame(1, $validator->subscriptionCalls);
+        Event::assertNotDispatched(Events\SubscriptionRenewed::class);
+    }
+
+    public function test_a_410_keeps_its_dedupe_claim_so_a_redelivery_is_ignored(): void
+    {
+        $validator = new FakeValidator(null, failureCode: 410);
+        $this->app->instance(GooglePlayManager::class, new FakeGooglePlayManager($validator));
+        $payload = Fixtures::subscriptionEnvelope(NotificationType::RENEWED->value, 'gone-1');
+
+        $this->postJson(self::ENDPOINT, $payload)->assertStatus(200);
+        $this->postJson(self::ENDPOINT, $payload)->assertStatus(200);
+
+        $this->assertSame(1, $validator->subscriptionCalls);
+    }
+
+    public function test_a_503_then_a_410_is_acknowledged_after_two_attempts(): void
+    {
+        Log::spy();
+        config(['google-play-billing.rtdn.retries' => 3]);
+        $validator = new FakeValidator(null, failureCodes: [503, 410]);
+        $this->app->instance(GooglePlayManager::class, new FakeGooglePlayManager($validator));
+
+        $this->postJson(self::ENDPOINT, Fixtures::subscriptionEnvelope(NotificationType::RENEWED->value))
+            ->assertStatus(200);
+
+        $this->assertSame(2, $validator->subscriptionCalls);
+        Event::assertNotDispatched(Events\SubscriptionRenewed::class);
+        foreach (['warning', 'error', 'info'] as $level) {
+            Log::shouldNotHaveReceived($level, fn ($message, $context = []) => str_contains($message.json_encode($context), 'token-abc-123'));
+        }
+    }
+
+    public function test_a_410_logs_googles_reason_and_never_the_purchase_token(): void
+    {
+        Log::spy();
+        $validator = new FakeValidator(null, failureCode: 410);
+        $this->app->instance(GooglePlayManager::class, new FakeGooglePlayManager($validator));
+
+        $this->postJson(self::ENDPOINT, Fixtures::subscriptionEnvelope(NotificationType::RENEWED->value))
+            ->assertStatus(200);
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn ($message, $context = []) => ($context['reason'] ?? null) === 'purchaseTokenNoLongerValid')
+            ->once();
+        Log::shouldNotHaveReceived('warning', fn ($message, $context = []) => str_contains($message.json_encode($context), 'token-abc-123'));
+        Log::shouldNotHaveReceived('error');
+        Log::shouldNotHaveReceived('info', fn ($message, $context = []) => str_contains($message.json_encode($context), 'token-abc-123'));
+    }
+
+    public function test_a_non_410_error_still_returns_503(): void
+    {
+        config(['google-play-billing.rtdn.retries' => 2]);
+        $validator = new FakeValidator(null, failureCode: 500);
+        $this->app->instance(GooglePlayManager::class, new FakeGooglePlayManager($validator));
+
+        $this->postJson(self::ENDPOINT, Fixtures::subscriptionEnvelope(NotificationType::RENEWED->value))
+            ->assertStatus(503);
+
+        $this->assertSame(2, $validator->subscriptionCalls);
         Event::assertNotDispatched(Events\SubscriptionRenewed::class);
     }
 }
