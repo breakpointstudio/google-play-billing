@@ -116,13 +116,13 @@ Its status codes are a deliberate contract:
 | Malformed envelope | 422 | Not a Pub/Sub push; retrying will never help |
 | Notification for another package | 200 (logged) | A 422 would be redelivered for the whole topic retention window and can never become deliverable |
 | Notification type we do not model | 200 (logged) | A 422 here burns Google's retry budget on forward-compatibility |
-| Redelivery of a `messageId` already handled | 200 | Pub/Sub delivers at least once |
+| Redelivery of a `messageId` already handled | 200 (logged) | Pub/Sub delivers at least once |
 | Google says the purchase token is gone (410) | 200 (logged, no event) | Retrying can never succeed |
 | Re-fetch from Google failed | 503 | Pub/Sub should try again later, on its own backoff |
 | A listener threw | 500 | Same — earn the retry rather than swallow the failure |
 
-Listen for what you care about; every event carries the decoded notification plus the re-fetched
-purchase:
+Listen for what you care about. Every event carries the decoded notification, and subscription events
+also carry the re-fetched purchase:
 
 ```php
 Event::listen(\Breakpoint\GooglePlay\Events\SubscriptionRenewed::class, RecordRenewal::class);
