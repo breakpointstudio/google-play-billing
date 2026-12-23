@@ -47,15 +47,12 @@ class FakeValidator extends Validator
     {
         $this->subscriptionCalls++;
 
-        if ($this->failureCodes !== null && isset($this->failureCodes[$this->subscriptionCalls - 1])) {
-            $this->throwFor($this->failureCodes[$this->subscriptionCalls - 1]);
+        $perCall = $this->failureCodes[$this->subscriptionCalls - 1] ?? null;
+        if ($perCall !== null) {
+            $this->throwFor($perCall);
         }
 
-        if ($this->failureCodes === null && ($this->subscriptionCalls <= $this->failuresBeforeSuccess || $this->response === null)) {
-            $this->throwFor($this->failureCode);
-        }
-
-        if ($this->response === null) {
+        if ($this->subscriptionCalls <= $this->failuresBeforeSuccess || $this->response === null) {
             $this->throwFor($this->failureCode);
         }
 

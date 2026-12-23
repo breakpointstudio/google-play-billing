@@ -25,6 +25,8 @@ use Throwable;
  */
 class RtdnController
 {
+    protected ?string $goneReason = null;
+
     public function __invoke(Request $request, GooglePlayManager $manager, PushAuthenticator $auth): JsonResponse
     {
         if ($auth->enabled() && ! $auth->verify($request)) {
@@ -155,14 +157,13 @@ class RtdnController
             return response()->json([], 200);
         }
 
-        $goneReason = null;
-        $subscription = $this->fetchSubscription($manager, $purchaseToken, $goneReason);
+        $subscription = $this->fetchSubscription($manager, $purchaseToken);
         if ($subscription === false) {
             Log::warning('Google RTDN purchase token no longer valid; acknowledging.', [
                 'notificationType' => $rawType,
                 'subscriptionId' => $subscriptionId,
                 'messageId' => $messageId,
-                'reason' => $goneReason,
+                'reason' => $this->goneReason,
             ]);
 
             return response()->json([], 200);
@@ -212,10 +213,11 @@ class RtdnController
 
     /**
      * One attempt by default: a 503 hands the wait to Pub/Sub's backoff, not our ack deadline.
-     * Returns false on 410 (token gone for good) so the caller acknowledges; $goneReason gets Google's reason.
+     * Returns false on 410 (token gone for good) so the caller acknowledges; Google's reason goes to $this->goneReason.
      */
-    protected function fetchSubscription(GooglePlayManager $manager, string $purchaseToken, ?string &$goneReason = null): SubscriptionV2Response|false|null
+    protected function fetchSubscription(GooglePlayManager $manager, string $purchaseToken): SubscriptionV2Response|false|null
     {
+        $this->goneReason = null;
         $attempts = (int) config('google-play-billing.rtdn.retries', 1);
         $delay = (int) config('google-play-billing.rtdn.retry_delay', 0);
 
@@ -226,7 +228,7 @@ class RtdnController
                     ->validateSubscriptionV2();
             } catch (GoogleServiceException $e) {
                 if ($e->getCode() === 410) {
-                    $goneReason = $e->getErrors()[0]['reason'] ?? null;
+                    $this->goneReason = $e->getErrors()[0]['reason'] ?? null;
 
                     return false;
                 }
