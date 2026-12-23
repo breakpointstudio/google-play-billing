@@ -20,10 +20,8 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Decodes the Pub/Sub push, re-fetches the purchase from Google, and dispatches one typed event.
- * Contract: unauthenticated → 401, malformed → 422, unmodelled → logged 200 (never 422 — that
- * burns Google's retries), token gone (410) → 200, re-fetch exhausted → 503 so Pub/Sub retries,
- * listener throws → 500.
+ * Decodes the Pub/Sub push, re-fetches the purchase from Google, dispatches one typed event.
+ * 401 unauthenticated, 422 malformed, 200 unmodelled or token gone (410), 503 re-fetch failed, 500 listener throws.
  */
 class RtdnController
 {
@@ -157,12 +155,14 @@ class RtdnController
             return response()->json([], 200);
         }
 
-        $subscription = $this->fetchSubscription($manager, $purchaseToken);
+        $goneReason = null;
+        $subscription = $this->fetchSubscription($manager, $purchaseToken, $goneReason);
         if ($subscription === false) {
             Log::warning('Google RTDN purchase token no longer valid; acknowledging.', [
                 'notificationType' => $rawType,
                 'subscriptionId' => $subscriptionId,
                 'messageId' => $messageId,
+                'reason' => $goneReason,
             ]);
 
             return response()->json([], 200);
@@ -211,11 +211,10 @@ class RtdnController
     }
 
     /**
-     * Google is routinely 503 for a few seconds after sending a notification, but waiting it out
-     * here costs the ack deadline; one attempt and a 503 hands the wait to Pub/Sub's own backoff.
-     * Returns false when Google answers 410 (token gone for good), so the caller can acknowledge.
+     * One attempt by default: a 503 hands the wait to Pub/Sub's backoff, not our ack deadline.
+     * Returns false on 410 (token gone for good) so the caller acknowledges; $goneReason gets Google's reason.
      */
-    protected function fetchSubscription(GooglePlayManager $manager, string $purchaseToken): SubscriptionV2Response|false|null
+    protected function fetchSubscription(GooglePlayManager $manager, string $purchaseToken, ?string &$goneReason = null): SubscriptionV2Response|false|null
     {
         $attempts = (int) config('google-play-billing.rtdn.retries', 1);
         $delay = (int) config('google-play-billing.rtdn.retry_delay', 0);
@@ -227,6 +226,8 @@ class RtdnController
                     ->validateSubscriptionV2();
             } catch (GoogleServiceException $e) {
                 if ($e->getCode() === 410) {
+                    $goneReason = $e->getErrors()[0]['reason'] ?? null;
+
                     return false;
                 }
 
