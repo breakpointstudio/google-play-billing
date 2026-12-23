@@ -19,10 +19,12 @@ class FakeValidator extends Validator
 
     /**
      * @param  int  $failuresBeforeSuccess  how many times to throw before returning the response
+     * @param  int  $failureCode  the HTTP status the thrown Google exception carries
      */
     public function __construct(
         private ?SubscriptionV2Response $response,
         private int $failuresBeforeSuccess = 0,
+        private int $failureCode = 503,
     ) {}
 
     public function setProductId(string $productId): static
@@ -44,7 +46,7 @@ class FakeValidator extends Validator
         $this->subscriptionCalls++;
 
         if ($this->subscriptionCalls <= $this->failuresBeforeSuccess || $this->response === null) {
-            throw new GoogleServiceException('Service unavailable', 503);
+            throw new GoogleServiceException('Service unavailable', $this->failureCode);
         }
 
         return $this->response;

@@ -291,4 +291,40 @@ class RtdnControllerTest extends TestCase
 
         Event::assertNotDispatched(Events\SubscriptionRenewed::class);
     }
+
+    public function test_a_410_on_the_refetch_is_acknowledged_without_retrying_or_dispatching(): void
+    {
+        config(['google-play-billing.rtdn.retries' => 3]);
+        $validator = new FakeValidator(null, failuresBeforeSuccess: 99, failureCode: 410);
+        $this->app->instance(GooglePlayManager::class, new FakeGooglePlayManager($validator));
+
+        $this->postJson(self::ENDPOINT, Fixtures::subscriptionEnvelope(NotificationType::RENEWED->value))
+            ->assertStatus(200);
+
+        $this->assertSame(1, $validator->subscriptionCalls);
+        Event::assertNotDispatched(Events\SubscriptionRenewed::class);
+    }
+
+    public function test_a_410_keeps_its_dedupe_claim_so_a_redelivery_is_ignored(): void
+    {
+        $validator = new FakeValidator(null, failuresBeforeSuccess: 99, failureCode: 410);
+        $this->app->instance(GooglePlayManager::class, new FakeGooglePlayManager($validator));
+        $payload = Fixtures::subscriptionEnvelope(NotificationType::RENEWED->value, 'gone-1');
+
+        $this->postJson(self::ENDPOINT, $payload)->assertStatus(200);
+        $this->postJson(self::ENDPOINT, $payload)->assertStatus(200);
+
+        $this->assertSame(1, $validator->subscriptionCalls);
+    }
+
+    public function test_a_non_410_error_still_returns_503(): void
+    {
+        $validator = new FakeValidator(null, failuresBeforeSuccess: 99, failureCode: 500);
+        $this->app->instance(GooglePlayManager::class, new FakeGooglePlayManager($validator));
+
+        $this->postJson(self::ENDPOINT, Fixtures::subscriptionEnvelope(NotificationType::RENEWED->value))
+            ->assertStatus(503);
+
+        Event::assertNotDispatched(Events\SubscriptionRenewed::class);
+    }
 }

@@ -22,7 +22,8 @@ use Throwable;
 /**
  * Decodes the Pub/Sub push, re-fetches the purchase from Google, and dispatches one typed event.
  * Contract: unauthenticated → 401, malformed → 422, unmodelled → logged 200 (never 422 — that
- * burns Google's retries), re-fetch exhausted → 503 so Pub/Sub retries, listener throws → 500.
+ * burns Google's retries), token gone (410) → 200, re-fetch exhausted → 503 so Pub/Sub retries,
+ * listener throws → 500.
  */
 class RtdnController
 {
@@ -157,6 +158,16 @@ class RtdnController
         }
 
         $subscription = $this->fetchSubscription($manager, $purchaseToken);
+        if ($subscription === false) {
+            Log::warning('Google RTDN purchase token no longer valid; acknowledging.', [
+                'notificationType' => $rawType,
+                'subscriptionId' => $subscriptionId,
+                'messageId' => $messageId,
+            ]);
+
+            return response()->json([], 200);
+        }
+
         if ($subscription === null) {
             return response()->json([], 503);
         }
@@ -202,8 +213,9 @@ class RtdnController
     /**
      * Google is routinely 503 for a few seconds after sending a notification, but waiting it out
      * here costs the ack deadline; one attempt and a 503 hands the wait to Pub/Sub's own backoff.
+     * Returns false when Google answers 410 (token gone for good), so the caller can acknowledge.
      */
-    protected function fetchSubscription(GooglePlayManager $manager, string $purchaseToken): ?SubscriptionV2Response
+    protected function fetchSubscription(GooglePlayManager $manager, string $purchaseToken): SubscriptionV2Response|false|null
     {
         $attempts = (int) config('google-play-billing.rtdn.retries', 1);
         $delay = (int) config('google-play-billing.rtdn.retry_delay', 0);
@@ -214,6 +226,10 @@ class RtdnController
                     ->setPurchaseToken($purchaseToken)
                     ->validateSubscriptionV2();
             } catch (GoogleServiceException $e) {
+                if ($e->getCode() === 410) {
+                    return false;
+                }
+
                 Log::warning('Google RTDN re-fetch failed.', ['attempt' => $attempt, 'error' => $e->getMessage()]);
                 if ($attempt < $attempts && $delay > 0) {
                     sleep($delay);
