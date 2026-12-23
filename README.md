@@ -114,7 +114,7 @@ Its status codes are a deliberate contract:
 | --- | --- | --- |
 | Push authentication on and the OIDC token missing or wrong | 401 | Not from our subscription |
 | Malformed envelope | 422 | Not a Pub/Sub push; retrying will never help |
-| Notification for another package (logged) | 200 | A 422 would be redelivered for the whole topic retention window and can never become deliverable |
+| Notification for another package | 200 (logged) | A 422 would be redelivered for the whole topic retention window and can never become deliverable |
 | Notification type we do not model | 200 (logged) | A 422 here burns Google's retry budget on forward-compatibility |
 | Redelivery of a `messageId` already handled | 200 | Pub/Sub delivers at least once |
 | Google says the purchase token is gone (410) | 200 (logged, no event) | Retrying can never succeed |
@@ -128,7 +128,8 @@ purchase:
 Event::listen(\Breakpoint\GooglePlay\Events\SubscriptionRenewed::class, RecordRenewal::class);
 ```
 
-`UnknownNotification` is dispatched for anything unmodelled. The one exception is a gone purchase token (410), which is acknowledged and logged without an event.
+`UnknownNotification` is dispatched for anything unmodelled. A few cases are acknowledged with only a log line and no
+event: another package, a redelivery, and a gone purchase token (410).
 
 ### Push authentication
 

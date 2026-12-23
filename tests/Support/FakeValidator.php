@@ -20,7 +20,7 @@ class FakeValidator extends Validator
     /**
      * @param  int  $failuresBeforeSuccess  how many times to throw before returning the response
      * @param  int  $failureCode  the HTTP status the thrown Google exception carries
-     * @param  list<int>|null  $failureCodes  per-call statuses, in order; overrides the two failure arguments
+     * @param  list<int>|null  $failureCodes  per-call statuses, in order; once used up, the other failure arguments apply
      */
     public function __construct(
         private ?SubscriptionV2Response $response,

@@ -20,8 +20,8 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Decodes the Pub/Sub push, re-fetches the purchase from Google, dispatches one typed event.
- * 401 unauthenticated, 422 malformed, 200 unmodelled or token gone (410), 503 re-fetch failed, 500 listener throws.
+ * Decodes the Pub/Sub push, re-fetches the purchase, dispatches one typed event. Status contract:
+ * 401 unauthenticated, 422 malformed, 200 unmodelled or gone token (410), 503 re-fetch failed, 500 listener threw.
  */
 class RtdnController
 {
@@ -213,7 +213,7 @@ class RtdnController
 
     /**
      * One attempt by default: a 503 hands the wait to Pub/Sub's backoff, not our ack deadline.
-     * Returns false on 410 (token gone for good) so the caller acknowledges; Google's reason goes to $this->goneReason.
+     * Returns false on 410 (token gone for good) so the caller acknowledges rather than retries.
      */
     protected function fetchSubscription(GooglePlayManager $manager, string $purchaseToken): SubscriptionV2Response|false|null
     {
